@@ -9,7 +9,7 @@ import {
   AV_SAMPLE_FMT_FLT,
   AV_SAMPLE_FMT_FLTP,
 } from '../constants/constants.js';
-import { FF_ENCODER_AAC, FF_ENCODER_LIBOPUS, FF_ENCODER_LIBX264 } from '../constants/encoders.js';
+import { FF_ENCODER_AAC, FF_ENCODER_LIBOPUS, FF_ENCODER_LIBX264, FF_ENCODER_LIBX265 } from '../constants/encoders.js';
 import { Codec } from '../lib/codec.js';
 import { Rational } from '../lib/rational.js';
 import { avGetCodecString, avGetMediaTypeString } from '../lib/utilities.js';
@@ -242,7 +242,8 @@ export interface FMP4StreamOptions {
     height?: number;
     bitrate?: number;
     /**
-     * Transcode to H.264 even when the source codec is one of `supportedCodecs`, so `width`, `height`, `fps` and `bitrate` apply.
+     * Transcode even when the source codec is one of `supportedCodecs`, so `width`, `height`, `fps` and `bitrate` apply.
+     * The output codec is the one unsupported video goes to.
      */
     transcode?: boolean;
     /**
@@ -388,8 +389,9 @@ const MIN_FRAGMENT_GOP = 0.5;
  * High-level fMP4 streaming with automatic codec detection and transcoding.
  *
  * Provides fragmented MP4 streaming for clients.
- * Automatically transcodes video to H.264 and audio to AAC (Opus when the client
- * lists Opus but not AAC) if not supported by client.
+ * Automatically transcodes video to H.264 (H.265 when the client lists H.265 but
+ * not H.264) and audio to AAC (Opus when the client lists Opus but not AAC) if
+ * not supported by client.
  * Client sends supported codecs, server transcodes accordingly.
  * Essential component for building adaptive streaming servers.
  *
@@ -690,7 +692,7 @@ export class FMP4Stream {
     if (this.source) {
       const parts: string[] = [];
       if (this.source.video) {
-        parts.push(FMP4_CODECS.H264);
+        parts.push(this.videoTranscodeCodecString());
       }
       if (this.source.audio) {
         parts.push(this.audioTranscodeTarget());
@@ -714,8 +716,7 @@ export class FMP4Stream {
       const needsVideoTranscode = this.transcodesVideo(videoCodecId);
 
       if (needsVideoTranscode) {
-        // Transcoding to H.264
-        videoCodec = FMP4_CODECS.H264;
+        videoCodec = this.videoTranscodeCodecString();
       } else if (videoCodecId === AV_CODEC_ID_H264) {
         // H.264 - use RFC 6381 codec string from input
         const codecString = avGetCodecString(videoStream.codecpar);
@@ -781,8 +782,8 @@ export class FMP4Stream {
         return undefined;
       }
       return {
-        codec: 'h264',
-        codecString: FMP4_CODECS.H264,
+        codec: this.videoTranscodeTarget() === AV_CODEC_ID_HEVC ? 'hevc' : 'h264',
+        codecString: this.videoTranscodeCodecString(),
         width: this.options.video?.width ?? 0,
         height: this.options.video?.height ?? 0,
         fps: this.options.video?.fps ?? 0,
@@ -797,9 +798,10 @@ export class FMP4Stream {
     const { codecpar } = videoStream;
     const codecId = codecpar.codecId;
     const transcode = this.transcodesVideo(codecId);
-    const codecString = transcode ? FMP4_CODECS.H264 : (avGetCodecString(codecpar) ?? FMP4_CODECS.H264);
+    const outputCodecId = transcode ? this.videoTranscodeTarget() : codecId;
+    const codecString = transcode ? this.videoTranscodeCodecString() : (avGetCodecString(codecpar) ?? FMP4_CODECS.H264);
     const codec: FMP4VideoInfo['codec'] =
-      transcode || codecId === AV_CODEC_ID_H264 ? 'h264' : codecId === AV_CODEC_ID_HEVC ? 'hevc' : codecId === AV_CODEC_ID_AV1 ? 'av1' : 'unknown';
+      outputCodecId === AV_CODEC_ID_H264 ? 'h264' : outputCodecId === AV_CODEC_ID_HEVC ? 'hevc' : outputCodecId === AV_CODEC_ID_AV1 ? 'av1' : 'unknown';
     const size = transcode ? transcodeScale(codecpar.width, codecpar.height, this.options.video.width, this.options.video.height).output : undefined;
     const rate = videoStream.avgFrameRate;
     return {
@@ -816,7 +818,7 @@ export class FMP4Stream {
    *
    * Begins the media processing pipeline, reading packets from input,
    * transcoding based on supported codecs, and generating fMP4 chunks.
-   * Video transcodes to H.264 if H.264/H.265 not supported.
+   * Video transcodes to H.264 (H.265 when the client lists H.265 but not H.264) if the input codec is not supported.
    * Audio transcodes to AAC (Opus when only Opus is listed) if the input codec is not supported.
    * This method returns immediately after starting the pipeline.
    *
@@ -914,14 +916,15 @@ export class FMP4Stream {
         this.hardwareContext = HardwareContext.create(this.options.hardware.deviceType, this.options.hardware.device, this.options.hardware.options);
       }
 
-      // Transcode to H.264
       const currentFps = videoStream.avgFrameRate.num / videoStream.avgFrameRate.den;
       const needsFps = this.options.video.fps !== undefined && isFinite(currentFps) && this.options.video.fps !== currentFps;
 
       const { codecpar } = videoStream;
       const scale = transcodeScale(codecpar.width, codecpar.height, this.options.video.width, this.options.video.height);
+      const target = this.videoTranscodeTarget();
       // a GPU encodes up to a size of its own, test it with the size it will get
-      const encoderCodec = (await findUsableHardwareEncoder(this.hardwareContext, 'h264', this.options.video.encoderOptions, scale.output)) ?? this.softwareH264Encoder();
+      const hardwareEncoder = await findUsableHardwareEncoder(this.hardwareContext, target, this.options.video.encoderOptions, scale.output);
+      const encoderCodec = hardwareEncoder ?? this.softwareVideoEncoder(target);
       this.throwIfStopRequested();
 
       this.videoDecoder = await openTranscodeDecoder(videoStream, this.hardwareContext, {
@@ -942,7 +945,7 @@ export class FMP4Stream {
       });
 
       let encoderOptions: EncoderOptions['options'] = {};
-      if (encoderCodec.name === FF_ENCODER_LIBX264) {
+      if (encoderCodec.name === FF_ENCODER_LIBX264 || encoderCodec.name === FF_ENCODER_LIBX265) {
         encoderOptions.preset = 'ultrafast';
         encoderOptions.tune = 'zerolatency';
       }
@@ -1008,18 +1011,21 @@ export class FMP4Stream {
   }
 
   /**
-   * libx264, the encoder for H.264 output when no hardware encoder is usable.
+   * libx264 or libx265, the encoder for the video output when no hardware encoder is usable.
    *
-   * @returns The libx264 encoder
+   * @param codecId - The output codec, H.264 or H.265
    *
-   * @throws {Error} If the FFmpeg build has no libx264 (node-av-lgpl)
+   * @returns The software encoder
+   *
+   * @throws {Error} If the FFmpeg build has no libx264 or libx265 (node-av-lgpl)
    *
    * @internal
    */
-  private softwareH264Encoder(): Codec {
-    const codec = Codec.findEncoderByName(FF_ENCODER_LIBX264);
+  private softwareVideoEncoder(codecId: AVCodecID): Codec {
+    const [name, encoder] = codecId === AV_CODEC_ID_HEVC ? ['H.265', FF_ENCODER_LIBX265] : ['H.264', FF_ENCODER_LIBX264];
+    const codec = Codec.findEncoderByName(encoder);
     if (!codec) {
-      throw new Error('No H.264 encoder available: no usable hardware encoder and this FFmpeg build has no libx264 (node-av-lgpl encodes H.264 only in hardware)');
+      throw new Error(`No ${name} encoder available: no usable hardware encoder and this FFmpeg build has no ${encoder} (node-av-lgpl encodes ${name} only in hardware)`);
     }
     return codec;
   }
@@ -1231,11 +1237,12 @@ export class FMP4Stream {
         this.hardwareContext = HardwareContext.create(this.options.hardware.deviceType, this.options.hardware.device, this.options.hardware.options);
       }
 
-      const encoderCodec = (await findUsableHardwareEncoder(this.hardwareContext, 'h264', this.options.video.encoderOptions)) ?? this.softwareH264Encoder();
+      const target = this.videoTranscodeTarget();
+      const encoderCodec = (await findUsableHardwareEncoder(this.hardwareContext, target, this.options.video.encoderOptions)) ?? this.softwareVideoEncoder(target);
       this.throwIfStopRequested();
 
       let encoderOptions: EncoderOptions['options'] = {};
-      if (encoderCodec.name === FF_ENCODER_LIBX264) {
+      if (encoderCodec.name === FF_ENCODER_LIBX264 || encoderCodec.name === FF_ENCODER_LIBX265) {
         encoderOptions.preset = 'ultrafast';
         encoderOptions.tune = 'zerolatency';
       }
@@ -1598,6 +1605,32 @@ export class FMP4Stream {
     }
 
     return false;
+  }
+
+  /**
+   * Codec that unsupported video is transcoded to.
+   *
+   * @returns H.265 when the client lists H.265 but not H.264, otherwise H.264
+   *
+   * @internal
+   */
+  private videoTranscodeTarget(): AVCodecID {
+    return this.isVideoCodecSupported(AV_CODEC_ID_HEVC) && !this.isVideoCodecSupported(AV_CODEC_ID_H264) ? AV_CODEC_ID_HEVC : AV_CODEC_ID_H264;
+  }
+
+  /**
+   * RFC 6381 codec string of transcoded video.
+   *
+   * @returns The string for H.264, or for H.265 with the sample entry the muxer writes
+   *
+   * @internal
+   */
+  private videoTranscodeCodecString(): string {
+    if (this.videoTranscodeTarget() !== AV_CODEC_ID_HEVC) {
+      return FMP4_CODECS.H264;
+    }
+    // the mp4 muxer writes hev1 unless video.tag names another sample entry
+    return `${this.options.video.tag ?? 'hev1'}.1.6.L153.B0`;
   }
 
   /**

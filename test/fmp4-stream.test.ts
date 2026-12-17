@@ -3,10 +3,31 @@ import { existsSync, unlinkSync, writeFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 
 import { PacketAgeWatchdog } from '../src/api/utilities/packet-age-watchdog.js';
-import { AV_CODEC_ID_OPUS, AV_NOPTS_VALUE, AV_PIX_FMT_NV12, AV_PIX_FMT_YUV420P, avGetPixFmtName, Demuxer, FMP4Stream, FormatContext } from '../src/index.js';
-import { encoderInputFormat, getInputFile, getOutputFile, needsX264, prepareTestEnvironment, stallingFrameSource, syntheticVideoFrame, yuvj422pSource } from './index.js';
+import {
+  AV_CODEC_ID_H264,
+  AV_CODEC_ID_HEVC,
+  AV_CODEC_ID_OPUS,
+  AV_NOPTS_VALUE,
+  AV_PIX_FMT_NV12,
+  AV_PIX_FMT_YUV420P,
+  avGetPixFmtName,
+  Demuxer,
+  FMP4Stream,
+  FormatContext,
+} from '../src/index.js';
+import {
+  encoderInputFormat,
+  getInputFile,
+  getOutputFile,
+  needsX264,
+  needsX265,
+  prepareTestEnvironment,
+  stallingFrameSource,
+  syntheticVideoFrame,
+  yuvj422pSource,
+} from './index.js';
 
-import type { AVPixelFormat, Encoder, FMP4Data, FMP4StreamOptions, FMP4VideoInfo, Frame, MediaFrameSource, MP4Box, Packet } from '../src/index.js';
+import type { AVCodecID, AVPixelFormat, Encoder, FMP4Data, FMP4StreamOptions, FMP4VideoInfo, Frame, MediaFrameSource, MP4Box, Packet } from '../src/index.js';
 
 prepareTestEnvironment();
 
@@ -1018,6 +1039,72 @@ describe('FMP4Stream', () => {
         assert.ok(format === AV_PIX_FMT_YUV420P || format === AV_PIX_FMT_NV12, `encoder input ${format === undefined ? 'none' : avGetPixFmtName(format)}`);
       });
     }
+  });
+
+  describe('video transcode target', () => {
+    interface TranscodedVideo {
+      codecString: string;
+      info?: FMP4VideoInfo;
+      codecId?: AVCodecID;
+      tag?: string | null;
+      packets: number;
+    }
+
+    // video.mp4 is H.264
+    const transcodedVideo = async (options: Pick<FMP4StreamOptions, 'supportedCodecs' | 'video'>, name: string): Promise<TranscodedVideo> => {
+      const outputFile = getOutputFile(name);
+      const chunks: Buffer[] = [];
+      const closed = Promise.withResolvers<void>();
+      const stream = FMP4Stream.create(inputFile, {
+        ...options,
+        onData: (data) => chunks.push(Buffer.from(data)),
+        onClose: (error) => (error ? closed.reject(error) : closed.resolve()),
+      });
+
+      await stream.start();
+      const codecString = stream.getCodecString().split(',')[0];
+      const info = stream.getVideoInfo();
+      await withTimeout(closed.promise, 30000);
+      await stream.stop();
+      writeFileSync(outputFile, Buffer.concat(chunks));
+
+      try {
+        await using media = await Demuxer.open(outputFile);
+        const videoStream = media.video();
+        let packets = 0;
+        for await (using packet of media.packets(videoStream?.index)) {
+          if (packet) packets++;
+        }
+        return { codecString, info, codecId: videoStream?.codecpar.codecId, tag: videoStream?.codecpar.codecTagString, packets };
+      } finally {
+        if (existsSync(outputFile)) unlinkSync(outputFile);
+      }
+    };
+
+    it('transcodes to H.265 when the client lists H.265 but not H.264', needsX265, async () => {
+      const video = await transcodedVideo({ supportedCodecs: 'hvc1,mp4a.40.2' }, 'fmp4-hevc.mp4');
+      assert.equal(video.codecId, AV_CODEC_ID_HEVC);
+      assert.ok(video.packets > 0, 'output carries H.265 packets');
+      assert.equal(video.tag, 'hev1');
+      assert.equal(video.codecString, 'hev1.1.6.L153.B0');
+      assert.equal(video.info?.codec, 'hevc');
+      assert.equal(video.info?.codecString, video.codecString);
+    });
+
+    it('names the sample entry of video.tag in the codec string of transcoded H.265', needsX265, async () => {
+      const video = await transcodedVideo({ supportedCodecs: 'hvc1', video: { tag: 'hvc1', width: 160 } }, 'fmp4-hevc-tag.mp4');
+      assert.equal(video.codecId, AV_CODEC_ID_HEVC);
+      assert.equal(video.tag, 'hvc1');
+      assert.equal(video.codecString, 'hvc1.1.6.L153.B0');
+      assert.equal(video.info?.width, 160);
+    });
+
+    it('stays on H.264 when the client lists both', needsX264, async () => {
+      const video = await transcodedVideo({ supportedCodecs: 'avc1,hvc1', video: { transcode: true, width: 160 } }, 'fmp4-h264-both.mp4');
+      assert.equal(video.codecId, AV_CODEC_ID_H264);
+      assert.equal(video.codecString, 'avc1.640029');
+      assert.equal(video.info?.codec, 'h264');
+    });
   });
 
   describe('audio transcode target', () => {
