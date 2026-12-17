@@ -514,8 +514,10 @@ jobs:
           # Download and extract to project root
           curl -L -H "Authorization: Bearer ${GITHUB_TOKEN}" "$ASSET_URL" -o ffmpeg-msvc-prebuilt.zip
 
-          # Extract ZIP contents directly into ffmpeg-msvc directory
-          unzip -q ffmpeg-msvc-prebuilt.zip -d ffmpeg-msvc
+          # Extract ZIP contents directly into ffmpeg-msvc directory. Windows' own tar
+          # (bsdtar) reads ZIP, the runner images no longer ship unzip in Git Bash.
+          mkdir -p ffmpeg-msvc
+          "$(cygpath -u "$SYSTEMROOT")/System32/tar.exe" -xf ffmpeg-msvc-prebuilt.zip -C ffmpeg-msvc
 
           echo "FFmpeg MSVC prebuilt extracted to ffmpeg-msvc/"
           ls -la ffmpeg-msvc/
