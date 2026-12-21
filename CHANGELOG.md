@@ -4,11 +4,7 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
-### Fixed
-
-- **`Demuxer.openSDP()` receives RTP on the loopback address only.** The RTCP socket FFmpeg opens next to the RTP port listened on all addresses. Both sockets now bind to `127.0.0.1`, where `sendPacket()` delivers. `openSDPSync()` does the same.
-
-## [7.1.1-beta] - 2026-12-17
+## [7.1.1-beta] - 2026-12-21
 
 ### Added
 
@@ -17,6 +13,8 @@ All notable changes to this project will be documented in this file.
 ### Fixed
 
 - **`sendRTSPPacket()` puts RTCP on the RTCP channel over TCP.** It sent every packet on the stream's RTP channel, so an RTCP sender report, e.g. from an `rtp` muxer feeding the backchannel, reached the server as an RTP packet with payload type 72 and could end up at the camera as audio. RTCP now goes on the second channel of the interleaved pair, as in FFmpeg's own RTSP muxer. `sendRTSPPacketSync()` does the same, and over UDP RTCP already went to the RTCP port.
+
+- **`Demuxer.openSDP()` receives RTP on the loopback address only.** The RTCP socket FFmpeg opens next to the RTP port listened on all addresses. Both sockets now bind to `127.0.0.1`, where `sendPacket()` delivers. `openSDPSync()` does the same.
 
 ## [7.1.0] - 2026-11-14
 
