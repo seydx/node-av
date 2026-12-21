@@ -1,7 +1,9 @@
 import assert from 'node:assert';
+import { createSocket } from 'node:dgram';
 import { once } from 'node:events';
 import { createReadStream, readFileSync } from 'node:fs';
 import { copyFile, readFile, rename, unlink } from 'node:fs/promises';
+import { networkInterfaces } from 'node:os';
 import { Readable } from 'node:stream';
 import { after, describe, it } from 'node:test';
 import { Worker } from 'node:worker_threads';
@@ -1437,6 +1439,36 @@ describe('Demuxer', () => {
 
       // Cleanup
       await rtpInput.close();
+    });
+
+    it('should listen for RTP and RTCP on the loopback address only', async (t) => {
+      const lanAddress = Object.values(networkInterfaces())
+        .flat()
+        .find((entry) => entry?.family === 'IPv4' && !entry.internal)?.address;
+      if (!lanAddress) {
+        t.skip('no non-loopback IPv4 address');
+        return;
+      }
+
+      const port = 5014;
+      const rtpInput = await Demuxer.openSDP(StreamingUtils.createInputSDP([{ port, codecId: AV_CODEC_ID_OPUS, payloadType: 111, clockRate: 48000, channels: 2 }]));
+
+      try {
+        // port + 1 is the RTCP socket
+        for (const probePort of [port, port + 1]) {
+          const probe = createSocket('udp4');
+          try {
+            await new Promise<void>((resolve, reject) => {
+              probe.once('error', reject);
+              probe.bind(probePort, lanAddress, resolve);
+            });
+          } finally {
+            probe.close();
+          }
+        }
+      } finally {
+        await rtpInput.close();
+      }
     });
 
     it('should open RTP input from SDP (single stream - video)', async () => {

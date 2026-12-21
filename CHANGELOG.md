@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Fixed
+
+- **`Demuxer.openSDP()` receives RTP on the loopback address only.** The RTCP socket FFmpeg opens next to the RTP port listened on all addresses. Both sockets now bind to `127.0.0.1`, where `sendPacket()` delivers. `openSDPSync()` does the same.
+
 ## [7.1.1-beta] - 2026-12-17
 
 ### Added

@@ -1269,6 +1269,8 @@ export class Demuxer implements AsyncDisposable, Disposable {
         options: {
           protocol_whitelist: 'pipe,udp,rtp,file,crypto',
           listen_timeout: -1,
+          // packets only come from sendPacket on this host, the socket must not take any from the network
+          localaddr: '127.0.0.1',
         },
       });
 
@@ -1394,6 +1396,8 @@ export class Demuxer implements AsyncDisposable, Disposable {
         options: {
           protocol_whitelist: 'pipe,udp,rtp,file,crypto',
           listen_timeout: -1,
+          // packets only come from sendPacket on this host, the socket must not take any from the network
+          localaddr: '127.0.0.1',
         },
       });
 
