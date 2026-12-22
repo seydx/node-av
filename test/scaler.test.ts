@@ -12,7 +12,7 @@ import {
   HardwareContext,
   Scaler,
 } from '../src/index.js';
-import { Frame, Rational } from '../src/lib/index.js';
+import { Frame, HardwareDeviceContext, Rational } from '../src/lib/index.js';
 import { getInputFile, prepareTestEnvironment, skipInCI } from './index.js';
 
 import type { AVHWDeviceType } from '../src/index.js';
@@ -83,16 +83,22 @@ async function decodeJpeg(jpeg: Buffer): Promise<{ mean: number; width: number; 
   }
 }
 
-// Decode the first video frame from the test file.
-async function firstFrame(hardware?: HardwareContext | null): Promise<{ frame: Frame; width: number; height: number; close: () => Promise<void> }> {
-  const input = await Demuxer.open(inputFile);
+// Decode the first video frame from the test file, or a later one after `skip` frames.
+async function firstFrame(
+  hardware?: HardwareContext | null,
+  file = inputFile,
+  skip = 0,
+): Promise<{ frame: Frame; width: number; height: number; close: () => Promise<void> }> {
+  const input = await Demuxer.open(file);
   const video = input.video();
   assert.ok(video, 'No video stream');
   const decoder = await Decoder.create(video, hardware ? { hardware } : {});
 
   for await (const packet of input.packets(video.index)) {
     for await (const frame of decoder.frames(packet)) {
-      if (frame) {
+      if (frame && skip-- > 0) {
+        frame.free();
+      } else if (frame) {
         const width = frame.width;
         const height = frame.height;
         return {
@@ -627,6 +633,53 @@ describe('Scaler', () => {
         }
       } finally {
         hw.dispose();
+      }
+    });
+
+    // 1080 and 2160 lines are padded in GPU memory, which made vpp_qsv ignore the crop;
+    // scale_vulkan applied it twice
+    it('crops the same region as in software on every device', skipInCI, async () => {
+      const meanDiff = (a: Buffer, b: Buffer) => {
+        let sum = 0;
+        for (let i = 0; i < a.length; i++) sum += Math.abs(a[i] - b[i]);
+        return sum / a.length;
+      };
+
+      for (const file of ['bunny-30s.mp4', 'bbb-4k-h264.mp4', 'hevc-10bit.mp4']) {
+        // the first two clips start black
+        const soft = await firstFrame(null, getInputFile(file), 30);
+        using cpu = new Scaler();
+        const { width, height } = soft;
+        const resize = { width: 160, height: 160 };
+        const crops = [
+          { x: width >> 1, y: 0, width: width >> 2, height: height >> 2 },
+          { x: width >> 3, y: height >> 1, width: width >> 1, height: height >> 1 },
+        ];
+
+        try {
+          const full = await cpu.toBuffer(soft.frame, { resize, format: 'rgb' });
+
+          for (const deviceType of HardwareDeviceContext.iterateTypes()) {
+            const hw = HardwareContext.create(deviceType);
+            if (!hw) continue;
+            const hard = await firstFrame(hw, getInputFile(file), 30).catch(() => null);
+            try {
+              if (!hard?.frame.isHwFrame()) continue;
+              using scaler = new Scaler({ hardware: hw });
+              for (const crop of crops) {
+                const expected = await cpu.toBuffer(soft.frame, { crop, resize, format: 'rgb' });
+                const actual = await scaler.toBuffer(hard.frame, { crop, resize, format: 'rgb' });
+                const off = meanDiff(actual, expected);
+                assert.ok(off < meanDiff(actual, full) / 2, `${hw.deviceTypeName} cropped the wrong region of ${file} (off by ${off.toFixed(1)})`);
+              }
+            } finally {
+              await hard?.close();
+              hw.dispose();
+            }
+          }
+        } finally {
+          await soft.close();
+        }
       }
     });
 
