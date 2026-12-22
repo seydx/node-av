@@ -9,6 +9,7 @@ import {
   AVCOL_RANGE_JPEG,
   AVCOL_RANGE_MPEG,
   AVCOL_SPC_BT709,
+  AVCOL_SPC_SMPTE170M,
   Decoder,
   Demuxer,
   HardwareContext,
@@ -232,6 +233,59 @@ describe('Scaler', () => {
       } finally {
         await close();
       }
+    });
+  });
+
+  describe('colors', () => {
+    // pure red: limited range BT.709, limited range BT.601, full range BT.709
+    const reds = [
+      { name: 'limited range BT.709', yuv: [63, 102, 240], range: AVCOL_RANGE_MPEG, space: AVCOL_SPC_BT709, luma: 55 },
+      { name: 'limited range BT.601', yuv: [81, 90, 240], range: AVCOL_RANGE_MPEG, space: AVCOL_SPC_SMPTE170M, luma: 76 },
+      { name: 'full range BT.709', yuv: [54, 99, 255], range: AVCOL_RANGE_JPEG, space: AVCOL_SPC_BT709, luma: 54 },
+    ];
+
+    function redFrame({ yuv, range, space }: (typeof reds)[number]): Frame {
+      const frame = solidFrame(320, 240, yuv[0]);
+      frame.data![1].fill(yuv[1]);
+      frame.data![2].fill(yuv[2]);
+      frame.colorRange = range;
+      frame.colorSpace = space;
+      return frame;
+    }
+
+    function assertPixel(actual: Buffer, expected: number[], message: string): void {
+      expected.forEach((value, i) =>
+        assert.ok(Math.abs(actual[i] - value) <= 3, `${message}: expected ${expected.join(',')}, got ${[...actual.subarray(0, expected.length)].join(',')}`),
+      );
+    }
+
+    it('uses the matrix and range of the frame for RGB', async () => {
+      using scaler = new Scaler();
+      for (const red of [...reds, reds[0]]) {
+        using frame = redFrame(red);
+        for (const resize of [undefined, { width: 160, height: 120 }]) {
+          assertPixel(await scaler.toBuffer(frame, { resize, format: 'rgb' }), [255, 0, 0], red.name);
+          assertPixel(scaler.toBufferSync(frame, { resize, format: 'rgba' }), [255, 0, 0, 255], `${red.name}, sync`);
+        }
+      }
+    });
+
+    it('returns the luma in full range as gray', async () => {
+      using scaler = new Scaler();
+      for (const red of reds) {
+        using frame = redFrame(red);
+        assertPixel(await scaler.toBuffer(frame, { resize: { width: 160, height: 120 }, format: 'gray' }), [red.luma], red.name);
+        const { mean } = await decodeJpeg(await scaler.toPng(frame, { format: 'gray' }));
+        assert.ok(Math.abs(mean - red.luma) <= 2, `${red.name}, png: expected ${red.luma}, got ${mean.toFixed(1)}`);
+      }
+    });
+
+    it('keeps the samples of a full range frame for YUV', async () => {
+      using scaler = new Scaler();
+      using frame = redFrame(reds[2]);
+      const nv12 = await scaler.toBuffer(frame, { resize: { width: 160, height: 120 }, format: 'nv12' });
+      assertPixel(nv12, [54], 'luma');
+      assertPixel(nv12.subarray(160 * 120), [99, 255], 'chroma');
     });
   });
 

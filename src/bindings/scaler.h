@@ -47,17 +47,26 @@ private:
     }
   };
 
+  // how sws has to read YUV samples
+  struct SourceColors {
+    int space = SWS_CS_DEFAULT;
+    int full_range = 0;
+  };
+
   struct SwsConfig {
     int src_w, src_h, dst_w, dst_h;
     AVPixelFormat src_fmt, dst_fmt;
+    SourceColors colors;
     bool operator==(const SwsConfig& o) const {
-      return src_w == o.src_w && src_h == o.src_h && dst_w == o.dst_w && dst_h == o.dst_h && src_fmt == o.src_fmt && dst_fmt == o.dst_fmt;
+      return src_w == o.src_w && src_h == o.src_h && dst_w == o.dst_w && dst_h == o.dst_h && src_fmt == o.src_fmt && dst_fmt == o.dst_fmt &&
+             colors.space == o.colors.space && colors.full_range == o.colors.full_range;
     }
   };
   struct SwsConfigHash {
     std::size_t operator()(const SwsConfig& c) const {
       return std::hash<int>()(c.src_w) ^ (std::hash<int>()(c.src_h) << 1) ^ (std::hash<int>()(c.dst_w) << 2) ^ (std::hash<int>()(c.dst_h) << 3) ^
-             (std::hash<int>()(c.src_fmt) << 4) ^ (std::hash<int>()(c.dst_fmt) << 5);
+             (std::hash<int>()(c.src_fmt) << 4) ^ (std::hash<int>()(c.dst_fmt) << 5) ^ (std::hash<int>()(c.colors.space) << 6) ^
+             (std::hash<int>()(c.colors.full_range) << 7);
     }
   };
 
@@ -89,7 +98,8 @@ private:
   Napi::Value Close(const Napi::CallbackInfo& info);
 
   AVFrame* GetOrCreateFrame(int width, int height, AVPixelFormat format);
-  SwsContext* GetOrCreateSwsContext(int src_w, int src_h, AVPixelFormat src_fmt, int dst_w, int dst_h, AVPixelFormat dst_fmt);
+  SwsContext* GetOrCreateSwsContext(int src_w, int src_h, AVPixelFormat src_fmt, int dst_w, int dst_h, AVPixelFormat dst_fmt, SourceColors colors);
+  static SourceColors GetSourceColors(const AVFrame* src, AVPixelFormat dst_fmt);
 
   void DrainRetired();
   void CleanupFrames();

@@ -162,7 +162,7 @@ bool Scaler::PrepareJob(Napi::Env env, const Napi::CallbackInfo& info, ScaleJob&
   SwsContext* sws = nullptr;
 
   if (needsWork) {
-    sws = GetOrCreateSwsContext(srcW, srcH, srcFmt, dstW, dstH, dstFmt);
+    sws = GetOrCreateSwsContext(srcW, srcH, srcFmt, dstW, dstH, dstFmt, GetSourceColors(effective, dstFmt));
     const bool direct = sws && PackedLayoutAligned(dst.Data(), dstFmt, dstW, dstH);
     if (sws && !direct) {
       scaled = GetOrCreateFrame(dstW, dstH, dstFmt);
@@ -255,8 +255,24 @@ AVFrame* Scaler::GetOrCreateFrame(int width, int height, AVPixelFormat format) {
   return frame;
 }
 
-SwsContext* Scaler::GetOrCreateSwsContext(int src_w, int src_h, AVPixelFormat src_fmt, int dst_w, int dst_h, AVPixelFormat dst_fmt) {
-  SwsConfig config = {src_w, src_h, dst_w, dst_h, src_fmt, dst_fmt};
+// sws_getContext assumes limited range BT.601, whatever the frame says
+Scaler::SourceColors Scaler::GetSourceColors(const AVFrame* src, AVPixelFormat dst_fmt) {
+  SourceColors colors;
+  const AVPixFmtDescriptor* from = av_pix_fmt_desc_get(static_cast<AVPixelFormat>(src->format));
+  const AVPixFmtDescriptor* to = av_pix_fmt_desc_get(dst_fmt);
+  if (!from || !to || (from->flags & AV_PIX_FMT_FLAG_RGB) || from->nb_components < 3) {
+    return colors;
+  }
+  colors.full_range = src->color_range == AVCOL_RANGE_JPEG;
+  // only RGB needs the matrix, gray is the luma as it is
+  if ((to->flags & AV_PIX_FMT_FLAG_RGB) && src->colorspace != AVCOL_SPC_UNSPECIFIED) {
+    colors.space = src->colorspace;
+  }
+  return colors;
+}
+
+SwsContext* Scaler::GetOrCreateSwsContext(int src_w, int src_h, AVPixelFormat src_fmt, int dst_w, int dst_h, AVPixelFormat dst_fmt, SourceColors colors) {
+  SwsConfig config = {src_w, src_h, dst_w, dst_h, src_fmt, dst_fmt, colors};
   auto it = sws_pool_.find(config);
   if (it != sws_pool_.end()) {
     sws_lru_.splice(sws_lru_.begin(), sws_lru_, it->second.lru);
@@ -265,6 +281,18 @@ SwsContext* Scaler::GetOrCreateSwsContext(int src_w, int src_h, AVPixelFormat sr
 
   SwsContext* sws = sws_getContext(src_w, src_h, src_fmt, dst_w, dst_h, dst_fmt, flags_, nullptr, nullptr, nullptr);
   if (!sws) return nullptr;
+  if (colors.space != SWS_CS_DEFAULT || colors.full_range) {
+    int *inv_table, *table;
+    int src_range, dst_range, brightness, contrast, saturation;
+    if (sws_getColorspaceDetails(sws, &inv_table, &src_range, &table, &dst_range, &brightness, &contrast, &saturation) >= 0) {
+      const AVPixFmtDescriptor* to = av_pix_fmt_desc_get(dst_fmt);
+      // YUV output keeps the range of its source, like the GPU scalers
+      if (colors.full_range && !(to->flags & AV_PIX_FMT_FLAG_RGB)) {
+        dst_range = 1;
+      }
+      sws_setColorspaceDetails(sws, sws_getCoefficients(colors.space), src_range || colors.full_range, table, dst_range, brightness, contrast, saturation);
+    }
+  }
   sws_lru_.push_front(config);
   sws_pool_[config] = {sws, sws_lru_.begin()};
 

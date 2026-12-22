@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- **`Scaler` uses the frame's color matrix and range on software frames.** RGB was always converted as limited range BT.601, so BT.709 video, which is most HD video, came out with shifted colors (pure red as 228 instead of 255), and full range frames with too much contrast.
+
+- **`Scaler` returns the same gray and YUV output for hardware and software frames.** Gray is now the frame's luma everywhere, hardware frames and gray PNGs had it converted to BT.601. NV12 and YUV420P keep the range of a full range frame, software frames were converted to limited range.
+
+- **`Scaler` notices when hardware frames change their bit depth.** A stream that went from 10-bit to 8-bit at the same size came out as a wrong picture on CUDA, and the first call failed on D3D12VA.
+
+- **Vulkan scaling on NVIDIA draws the picture at the right size.** Unless the width was a multiple of 64 and the height a multiple of 16, the result was stretched and cut off at the right and bottom, 640x360 for example.
+
 ## [7.1.1-beta] - 2026-12-21
 
 ### Added

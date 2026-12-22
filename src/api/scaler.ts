@@ -58,7 +58,11 @@ export interface ScaleOptions {
   crop?: ScalerCrop;
   /** Optional target dimensions. Omit to keep the (cropped) source size. */
   resize?: ScalerResize;
-  /** Optional output pixel format. Omit to keep the source format. */
+  /**
+   * Optional output pixel format. Omit to keep the source format. RGB is full
+   * range and uses the frame's color matrix, gray is the frame's luma in full
+   * range, YUV formats keep the samples and range of the frame.
+   */
   format?: ScaledImageFormat;
   /**
    * Optional buffer to write the result into instead of allocating a new one.
@@ -136,6 +140,14 @@ const FORMAT_TO_PIXFMT: Record<GraphFormat, AVPixelFormat> = {
 const JPEG_SCALE = 'scale=out_range=full:out_color_matrix=bt601';
 
 /**
+ * Tags a frame as BT.601 before the conversion to gray. FFmpeg converts gray to
+ * BT.601, which would change the luma of BT.709 video.
+ *
+ * @internal
+ */
+const KEEP_LUMA = 'setparams=colorspace=smpte170m';
+
+/**
  * Devices whose GPU scaler ignores the crop metadata (scale_d3d11, scale_d3d12).
  *
  * @internal
@@ -163,6 +175,8 @@ interface SourceSignature {
   width: number;
   height: number;
   format: number;
+  /** Pixel format in GPU memory, a hardware frame's `format` only names the device. */
+  swFormat?: AVPixelFormat;
 }
 
 /**
@@ -921,7 +935,8 @@ export class Scaler implements Disposable {
     const { entry, isHw, commandable, crop, outW, outH, format } = acq;
 
     const src = entry.lastSrc;
-    const srcChanged = src !== null && (src.width !== frame.width || src.height !== frame.height || src.format !== frame.format);
+    const swFormat = isHw ? frame.hwFramesCtx?.swFormat : undefined;
+    const srcChanged = src !== null && (src.width !== frame.width || src.height !== frame.height || src.format !== frame.format || src.swFormat !== swFormat);
     const c = entry.lastCrop;
     const cropChanged = commandable && (c?.x !== crop.x || c?.y !== crop.y || c?.w !== crop.width || c?.h !== crop.height);
 
@@ -939,7 +954,7 @@ export class Scaler implements Disposable {
       entry.lastCrop = { x: crop.x, y: crop.y, w: crop.width, h: crop.height };
     }
 
-    entry.lastSrc = { width: frame.width, height: frame.height, format: frame.format };
+    entry.lastSrc = { width: frame.width, height: frame.height, format: frame.format, swFormat };
   }
 
   /**
@@ -1081,6 +1096,9 @@ export class Scaler implements Disposable {
     const noPassthrough = isHw && passthroughCapable.includes(this.hardware!.deviceType);
     // vpp_qsv holds back a frame, a second one for the format would swallow a single 10-bit frame
     const isQsv = isHw && this.hardware!.deviceType === AV_HWDEVICE_TYPE_QSV;
+    if (!isHw && format === 'gray') {
+      chain = chain.custom(KEEP_LUMA);
+    }
     if (!isHw && format === 'jpeg') {
       chain = chain.custom(`${JPEG_SCALE}:w=${outW}:h=${outH}`);
     } else {
@@ -1094,6 +1112,9 @@ export class Scaler implements Disposable {
       chain = chain.hwdownload().format(AV_PIX_FMT_NV12);
       if (format === 'jpeg') {
         chain = chain.custom(JPEG_SCALE);
+      }
+      if (format === 'gray') {
+        chain = chain.custom(KEEP_LUMA);
       }
       if (format !== 'nv12') {
         chain = chain.format(FORMAT_TO_PIXFMT[format]);
