@@ -1064,10 +1064,15 @@ export class Scaler implements Disposable {
     // command), which would silently drop the crop - so their passthrough is disabled.
     const passthroughCapable = [AV_HWDEVICE_TYPE_VAAPI, AV_HWDEVICE_TYPE_CUDA, AV_HWDEVICE_TYPE_QSV] as number[];
     const noPassthrough = isHw && passthroughCapable.includes(this.hardware!.deviceType);
-    chain = chain.scale(outW, outH, noPassthrough ? { passthrough: 0 } : undefined);
+    // vpp_qsv holds back a frame, a second one for the format would swallow a single 10-bit frame
+    const isQsv = isHw && this.hardware!.deviceType === AV_HWDEVICE_TYPE_QSV;
+    chain = chain.scale(outW, outH, noPassthrough ? { passthrough: 0, ...(isQsv && { format: 'nv12' }) } : undefined);
     if (isHw) {
       // Keep the GPU result in NV12, download the small frame, then convert on CPU.
-      chain = chain.scaleFormat(AV_PIX_FMT_NV12).hwdownload().format(AV_PIX_FMT_NV12);
+      if (!isQsv) {
+        chain = chain.scaleFormat(AV_PIX_FMT_NV12);
+      }
+      chain = chain.hwdownload().format(AV_PIX_FMT_NV12);
       if (format !== 'nv12') {
         chain = chain.format(FORMAT_TO_PIXFMT[format]);
       }
