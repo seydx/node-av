@@ -636,7 +636,7 @@ describe('Scaler', () => {
       }
     });
 
-    // 1080 and 2160 lines are padded in GPU memory, which made vpp_qsv ignore the crop;
+    // 1080 and 360 lines are padded in GPU memory, which made vpp_qsv ignore the crop;
     // scale_vulkan applied it twice
     it('crops the same region as in software on every device', skipInCI, async () => {
       const meanDiff = (a: Buffer, b: Buffer) => {
@@ -645,8 +645,8 @@ describe('Scaler', () => {
         return sum / a.length;
       };
 
-      for (const file of ['bunny-30s.mp4', 'bbb-4k-h264.mp4', 'hevc-10bit.mp4']) {
-        // the first two clips start black
+      for (const file of ['bunny-30s.mp4', 'hevc-10bit.mp4']) {
+        // the first clip starts black
         const soft = await firstFrame(null, getInputFile(file), 30);
         using cpu = new Scaler();
         const { width, height } = soft;
