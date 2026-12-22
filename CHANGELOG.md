@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [7.1.1-beta.5] - 2026-12-22
+
 ### Fixed
 
 - **`Scaler` uses the frame's color matrix and range on software frames.** RGB was always converted as limited range BT.601, so BT.709 video, which is most HD video, came out with shifted colors (pure red as 228 instead of 255), and full range frames with too much contrast.
