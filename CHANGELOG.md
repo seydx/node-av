@@ -16,6 +16,12 @@ All notable changes to this project will be documented in this file.
 
 - **`Demuxer.openSDP()` receives RTP on the loopback address only.** The RTCP socket FFmpeg opens next to the RTP port listened on all addresses. Both sockets now bind to `127.0.0.1`, where `sendPacket()` delivers. `openSDPSync()` does the same.
 
+- **`vpp_qsv` applies the frame's crop on 1080p and 4K video.** It ignored the crop and scaled the whole picture whenever the height is padded in GPU memory (not a multiple of 32), so `Scaler` and `crop` followed by `vpp_qsv` returned the full frame.
+
+- **`scale_vulkan` clears the crop it applied.** A second Vulkan scaler in the chain cropped again, so `Scaler` returned the wrong region on Vulkan.
+
+- **`Scaler` handles 10-bit frames on Quick Sync.** Every call failed with "filter produced no frame", e.g. for a 10-bit H.265 stream.
+
 ## [7.1.0] - 2026-11-14
 
 ### Added
