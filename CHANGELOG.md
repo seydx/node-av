@@ -22,6 +22,8 @@ All notable changes to this project will be documented in this file.
 
 - **`Scaler` handles 10-bit frames on Quick Sync.** Every call failed with "filter produced no frame", e.g. for a 10-bit H.265 stream.
 
+- **`Scaler.toJpeg()` keeps contrast and colors.** Limited range video, which is what most cameras send, was only marked as full range, so black came out as dark gray and white as light gray. The samples are now converted, and BT.709 video gets the BT.601 matrix a JPEG is read with. `toJpegSync()` does the same.
+
 ## [7.1.0] - 2026-11-14
 
 ### Added

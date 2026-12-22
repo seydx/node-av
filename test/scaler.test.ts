@@ -7,6 +7,8 @@ import {
   AV_HWDEVICE_TYPE_DXVA2,
   AV_PIX_FMT_YUV420P,
   AVCOL_RANGE_JPEG,
+  AVCOL_RANGE_MPEG,
+  AVCOL_SPC_BT709,
   Decoder,
   Demuxer,
   HardwareContext,
@@ -15,7 +17,7 @@ import {
 import { Frame, HardwareDeviceContext, Rational } from '../src/lib/index.js';
 import { getInputFile, prepareTestEnvironment, skipInCI } from './index.js';
 
-import type { AVHWDeviceType } from '../src/index.js';
+import type { AVColorRange, AVHWDeviceType } from '../src/index.js';
 
 prepareTestEnvironment();
 
@@ -252,6 +254,37 @@ describe('Scaler', () => {
       } finally {
         await close();
       }
+    });
+
+    it('converts limited range to the full range of a JPEG', async () => {
+      using scaler = new Scaler();
+      const resize = { width: 160, height: 120 };
+      for (const [range, y, expected] of [
+        [AVCOL_RANGE_MPEG, 16, 0],
+        [AVCOL_RANGE_MPEG, 235, 255],
+        [AVCOL_RANGE_JPEG, 16, 16],
+        [AVCOL_RANGE_JPEG, 235, 235],
+        [AVCOL_RANGE_MPEG, 16, 0],
+      ]) {
+        using frame = solidFrame(320, 240, y);
+        frame.colorRange = range as AVColorRange;
+        const { mean } = await decodeJpeg(await scaler.toJpeg(frame, { resize }));
+        const sync = await decodeJpeg(scaler.toJpegSync(frame, { resize }));
+        assert.ok(Math.abs(mean - expected) <= 2, `luma ${y} in range ${range} should become ${expected}, got ${mean.toFixed(1)}`);
+        assert.ok(Math.abs(sync.mean - expected) <= 2, `sync: luma ${y} in range ${range} should become ${expected}, got ${sync.mean.toFixed(1)}`);
+      }
+    });
+
+    it('converts BT.709 to the BT.601 matrix of a JPEG', async () => {
+      using scaler = new Scaler();
+      // pure red in limited range BT.709, 76 in full range BT.601
+      using frame = solidFrame(320, 240, 63);
+      frame.data![1].fill(102);
+      frame.data![2].fill(240);
+      frame.colorRange = AVCOL_RANGE_MPEG;
+      frame.colorSpace = AVCOL_SPC_BT709;
+      const { mean } = await decodeJpeg(await scaler.toJpeg(frame));
+      assert.ok(Math.abs(mean - 76) <= 2, `red should have luma 76, got ${mean.toFixed(1)}`);
     });
 
     it('encodes a cropped region to JPEG', async () => {

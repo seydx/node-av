@@ -111,13 +111,29 @@ export interface ScalerOptions {
   maxCacheSize?: number;
 }
 
-const FORMAT_TO_PIXFMT: Record<ScaledImageFormat, AVPixelFormat> = {
+/**
+ * Output formats of a filter graph. `jpeg` is yuv420p in full range and BT.601,
+ * the only colors a JPEG file can say it has.
+ *
+ * @internal
+ */
+type GraphFormat = ScaledImageFormat | 'jpeg';
+
+const FORMAT_TO_PIXFMT: Record<GraphFormat, AVPixelFormat> = {
   rgb: AV_PIX_FMT_RGB24,
   rgba: AV_PIX_FMT_RGBA,
   gray: AV_PIX_FMT_GRAY8,
   nv12: AV_PIX_FMT_NV12,
   yuv420p: AV_PIX_FMT_YUV420P,
+  jpeg: AV_PIX_FMT_YUV420P,
 };
+
+/**
+ * Scale filter that converts to the colors of a JPEG.
+ *
+ * @internal
+ */
+const JPEG_SCALE = 'scale=out_range=full:out_color_matrix=bt601';
 
 /**
  * Devices whose GPU scaler ignores the crop metadata (scale_d3d11, scale_d3d12).
@@ -181,7 +197,7 @@ interface ResolvedGraph {
   crop: ScalerCrop;
   outW: number;
   outH: number;
-  format: ScaledImageFormat;
+  format: GraphFormat;
 }
 
 /**
@@ -384,9 +400,7 @@ export class Scaler implements Disposable {
     const quality = options.quality ?? 90;
     const downloaded = this.needsDownload(frame, options.crop) ? await this.downloadToSoftware(frame) : null;
     try {
-      // mjpeg wants planar YUV; tag it full-range so colors are correct without the
-      // deprecated yuvj* formats.
-      const out = await this.toFrame(downloaded ?? frame, options.crop, options.resize, 'yuv420p');
+      const out = await this.toFrame(downloaded ?? frame, options.crop, options.resize, 'jpeg');
       try {
         this.prepareJpegFrame(out, quality);
         return await this.getJpegPool().encode(out);
@@ -425,7 +439,7 @@ export class Scaler implements Disposable {
     const quality = options.quality ?? 90;
     const downloaded = this.needsDownload(frame, options.crop) ? this.downloadToSoftwareSync(frame) : null;
     try {
-      const out = this.toFrameSync(downloaded ?? frame, options.crop, options.resize, 'yuv420p');
+      const out = this.toFrameSync(downloaded ?? frame, options.crop, options.resize, 'jpeg');
       try {
         this.prepareJpegFrame(out, quality);
         return this.getJpegPool().encodeSync(out);
@@ -685,7 +699,7 @@ export class Scaler implements Disposable {
    *
    * @internal
    */
-  private async toFrame(frame: Frame, crop: ScalerCrop | undefined, resize: ScalerResize | undefined, format: ScaledImageFormat): Promise<Frame> {
+  private async toFrame(frame: Frame, crop: ScalerCrop | undefined, resize: ScalerResize | undefined, format: GraphFormat): Promise<Frame> {
     // Retry loop: an entry can be retired while we queue on its lock (QSV flush
     // eviction, mid-stream failure, or LRU pressure from concurrent calls). The
     // next attempt then resolves a freshly built graph.
@@ -761,7 +775,7 @@ export class Scaler implements Disposable {
    *
    * @internal
    */
-  private toFrameSync(frame: Frame, crop: ScalerCrop | undefined, resize: ScalerResize | undefined, format: ScaledImageFormat): Frame {
+  private toFrameSync(frame: Frame, crop: ScalerCrop | undefined, resize: ScalerResize | undefined, format: GraphFormat): Frame {
     const acq = this.resolveGraph(frame, crop, resize, format);
     const { entry, key } = acq;
 
@@ -840,7 +854,7 @@ export class Scaler implements Disposable {
    *
    * @internal
    */
-  private resolveGraph(frame: Frame, crop: ScalerCrop | undefined, resize: ScalerResize | undefined, format: ScaledImageFormat): ResolvedGraph {
+  private resolveGraph(frame: Frame, crop: ScalerCrop | undefined, resize: ScalerResize | undefined, format: GraphFormat): ResolvedGraph {
     const isHw = frame.isHwFrame();
     if (isHw && !this.hardware) {
       throw new Error('Scaler received a hardware frame but was created without a HardwareContext');
@@ -981,6 +995,7 @@ export class Scaler implements Disposable {
 
   /**
    * Tag a frame for MJPEG encoding: full color range and a per-frame quality.
+   * The graph has converted the samples already, see {@link GraphFormat}.
    *
    * MJPEG quality is carried on the frame (the encoder pool sets the QSCALE flag),
    * so one pooled encoder serves every quality for a given output size.
@@ -1050,7 +1065,7 @@ export class Scaler implements Disposable {
    *
    * @internal
    */
-  private buildGraph(isHw: boolean, outW: number, outH: number, format: ScaledImageFormat, crop: ScalerCrop, commandable: boolean): string {
+  private buildGraph(isHw: boolean, outW: number, outH: number, format: GraphFormat, crop: ScalerCrop, commandable: boolean): string {
     let chain = FilterPreset.chain(isHw ? this.hardware : undefined);
     if (commandable) {
       // Labeled crop so sendCommand('crop@sc', ...) can re-aim it per frame.
@@ -1066,13 +1081,20 @@ export class Scaler implements Disposable {
     const noPassthrough = isHw && passthroughCapable.includes(this.hardware!.deviceType);
     // vpp_qsv holds back a frame, a second one for the format would swallow a single 10-bit frame
     const isQsv = isHw && this.hardware!.deviceType === AV_HWDEVICE_TYPE_QSV;
-    chain = chain.scale(outW, outH, noPassthrough ? { passthrough: 0, ...(isQsv && { format: 'nv12' }) } : undefined);
+    if (!isHw && format === 'jpeg') {
+      chain = chain.custom(`${JPEG_SCALE}:w=${outW}:h=${outH}`);
+    } else {
+      chain = chain.scale(outW, outH, noPassthrough ? { passthrough: 0, ...(isQsv && { format: 'nv12' }) } : undefined);
+    }
     if (isHw) {
       // Keep the GPU result in NV12, download the small frame, then convert on CPU.
       if (!isQsv) {
         chain = chain.scaleFormat(AV_PIX_FMT_NV12);
       }
       chain = chain.hwdownload().format(AV_PIX_FMT_NV12);
+      if (format === 'jpeg') {
+        chain = chain.custom(JPEG_SCALE);
+      }
       if (format !== 'nv12') {
         chain = chain.format(FORMAT_TO_PIXFMT[format]);
       }
