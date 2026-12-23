@@ -1793,6 +1793,7 @@ describe('FilterContext', () => {
       const result = await new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve) => {
         const child = spawn(process.execPath, ['--expose-gc', '--import', import.meta.resolve('tsx'), '--input-type=module', '-e', script], {
           stdio: ['ignore', 'pipe', 'pipe'],
+          env: { ...process.env, FORCE_COLOR: '0' }, // the runner forces colors in a terminal, which would end up in the output
         });
         let stdout = '';
         let stderr = '';

@@ -1080,7 +1080,10 @@ describe('IOContext', () => {
 
     const runScript = async (script: string, timeoutMs = 20000): Promise<{ code: number | null; hung: boolean; stdout: string; stderr: string }> => {
       return new Promise((resolve) => {
-        const child = spawn(process.execPath, ['--import', tsxLoader, '--input-type=module', '-e', script], { stdio: ['ignore', 'pipe', 'pipe'] });
+        const child = spawn(process.execPath, ['--import', tsxLoader, '--input-type=module', '-e', script], {
+          stdio: ['ignore', 'pipe', 'pipe'],
+          env: { ...process.env, FORCE_COLOR: '0' },
+        });
         let stdout = '';
         let stderr = '';
         let hung = false;
@@ -1870,6 +1873,7 @@ describe('IOContext', () => {
       const result = await new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve) => {
         const child = spawn(process.execPath, ['--import', import.meta.resolve('tsx'), '--input-type=module', '-e', script], {
           stdio: ['ignore', 'pipe', 'pipe'],
+          env: { ...process.env, FORCE_COLOR: '0' }, // the runner forces colors in a terminal, which would end up in the output
         });
         let stdout = '';
         let stderr = '';
@@ -1952,6 +1956,7 @@ describe('IOContext', () => {
       const result = await new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve) => {
         const child = spawn(process.execPath, ['--expose-gc', '--import', import.meta.resolve('tsx'), '--input-type=module', '-e', script], {
           stdio: ['ignore', 'pipe', 'pipe'],
+          env: { ...process.env, FORCE_COLOR: '0' }, // the runner forces colors in a terminal, which would end up in the output
         });
         let stdout = '';
         let stderr = '';
@@ -2015,6 +2020,7 @@ describe('IOContext', () => {
       const result = await new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve) => {
         const child = spawn(process.execPath, ['--expose-gc', '--import', import.meta.resolve('tsx'), '--input-type=module', '-e', script], {
           stdio: ['ignore', 'pipe', 'pipe'],
+          env: { ...process.env, FORCE_COLOR: '0' }, // the runner forces colors in a terminal, which would end up in the output
         });
         let stdout = '';
         let stderr = '';
