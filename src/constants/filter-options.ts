@@ -2317,6 +2317,10 @@ export interface FilterOptionsMap {
     '2a'?: number;
     /** set threshold B for 3rd plane */
     '2b'?: number;
+    /** set threshold A for 4th plane */
+    '3a'?: number;
+    /** set threshold B for 4th plane */
+    '3b'?: number;
     /** set how many frames to use */
     s?: number;
     /** set what planes to filter */
@@ -2329,6 +2333,8 @@ export interface FilterOptionsMap {
     '1s'?: number;
     /** set sigma for 3rd plane */
     '2s'?: number;
+    /** set sigma for 4th plane */
+    '3s'?: number;
   };
   /**
    * Adjust audio tempo.

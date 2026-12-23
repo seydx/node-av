@@ -4,4 +4,4 @@
  * DO NOT EDIT MANUALLY
  */
 
-export const FFMPEG_VERSION = '8.1.3';
+export const FFMPEG_VERSION = '8.1.4';

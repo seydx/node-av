@@ -363,6 +363,7 @@ export const buildCodecTypeResolver = (ffmpegPath, options = {}) => {
 // pins. Add the new commit when the pin moves; its tag (n12.0.16.1, ...) names the version.
 const NV_CODEC_HEADERS_SDK = {
   '451da99614412a7f9526ef301a5ee0c7a6f9ad76': [12, 0], // n12.0.16.1
+  '956b49b0d3a19465e8eb997b7e39c548ad9dd4b2': [12, 0], // n12.0.16.2
 };
 
 /**

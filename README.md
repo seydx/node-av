@@ -7,7 +7,7 @@
 [![npm version](https://img.shields.io/npm/v/node-av.svg)](https://www.npmjs.com/package/node-av)
 [![npm downloads](https://img.shields.io/npm/dm/node-av.svg)](https://www.npmjs.com/package/node-av)
 [![Socket Badge](https://badge.socket.dev/npm/package/node-av)](https://socket.dev/npm/package/node-av)
-[![FFmpeg](https://img.shields.io/badge/FFmpeg-8.1.3-green.svg)](https://ffmpeg.org)
+[![FFmpeg](https://img.shields.io/badge/FFmpeg-8.1.4-green.svg)](https://ffmpeg.org)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey.svg)](https://github.com/seydx/node-av)
 
 Native Node.js bindings for FFmpeg with full TypeScript support - including type-safe options (autocomplete + validation) for every codec, format, filter, and bitstream filter, generated from FFmpeg's own metadata. Provides direct access to FFmpeg's C APIs through N-API. Includes both raw FFmpeg bindings for full control and higher-level abstractions. Automatic resource management via Disposable pattern, hardware acceleration support and prebuilt binaries for Windows, Linux, and macOS.
