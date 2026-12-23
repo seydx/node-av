@@ -4,7 +4,21 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
-## [7.1.1-beta.5] - 2026-12-22
+### Added
+
+- **`FMP4Stream` transcodes video to H.265 when the client lists H.265 but not H.264.** Unsupported video always went to H.264 before, which a client that only plays H.265 cannot take. The encoder is a hardware one where it works and libx265 otherwise, and `getCodecString()` and `getVideoInfo()` report the H.265 output with the sample entry `video.tag` sets. `video.transcode` follows the same rule.
+
+### Changed
+
+- **The bundled FFmpeg is 8.1.4 (was 8.1.3), from jellyfin-ffmpeg 8.1.4-1.** A bugfix release of the 8.1 branch with about 1000 fixes, many of them for out-of-bounds accesses, overflows and leaks with malformed input. `ffmpegVersion()` returns `'8.1.4'`. The patches of node-av stay the same, minus the parts 8.1.4 now contains. The changes that matter most here:
+  - **RTP/RTSP:** AV1 over RTP can no longer write out of bounds, a sender report is no longer lost with an incomplete frame, and several depacketizers and packetizers reject payloads and packet sizes they cannot handle.
+  - **MP4/MOV:** fragmented recordings with empty samples open again. Edit lists with a gap in the middle or a negative start time play correctly, and encrypted fragmented MP4 with several tracks gets the right IVs for every track.
+  - **MPEG-TS:** a double free on a changed program map and wrong timestamps from reading past the end of a file are fixed.
+  - **HTTP and TLS:** a reused connection no longer sends credentials to another host, and an interrupted write ends with an error instead of hanging or losing data.
+  - **HEVC:** correct pictures with constrained intra prediction at the picture edge, and `skip_frame: 'nokey'` no longer drops keyframes of open-GOP streams.
+  - **HLS:** the muxer cuts segments at the right length when the streams have different time bases.
+  - **Hardware:** updated Vulkan, CUDA and Quick Sync fixes, among them a crash in Vulkan decoding when an H.264 or H.265 stream changes its resolution.
+- **Updated libraries in the prebuilt binaries,** among them OpenSSL 3.6.5, x265, dav1d, Opus, libvpx and zlib. The minimum NVIDIA driver stays the same.
 
 ### Fixed
 
@@ -15,14 +29,6 @@ All notable changes to this project will be documented in this file.
 - **`Scaler` notices when hardware frames change their bit depth.** A stream that went from 10-bit to 8-bit at the same size came out as a wrong picture on CUDA, and the first call failed on D3D12VA.
 
 - **Vulkan scaling on NVIDIA draws the picture at the right size.** Unless the width was a multiple of 64 and the height a multiple of 16, the result was stretched and cut off at the right and bottom, 640x360 for example.
-
-## [7.1.1-beta] - 2026-12-21
-
-### Added
-
-- **`FMP4Stream` transcodes video to H.265 when the client lists H.265 but not H.264.** Unsupported video always went to H.264 before, which a client that only plays H.265 cannot take. The encoder is a hardware one where it works and libx265 otherwise, and `getCodecString()` and `getVideoInfo()` report the H.265 output with the sample entry `video.tag` sets. `video.transcode` follows the same rule.
-
-### Fixed
 
 - **`sendRTSPPacket()` puts RTCP on the RTCP channel over TCP.** It sent every packet on the stream's RTP channel, so an RTCP sender report, e.g. from an `rtp` muxer feeding the backchannel, reached the server as an RTP packet with payload type 72 and could end up at the camera as audio. RTCP now goes on the second channel of the interleaved pair, as in FFmpeg's own RTSP muxer. `sendRTSPPacketSync()` does the same, and over UDP RTCP already went to the RTCP port.
 
