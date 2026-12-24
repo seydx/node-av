@@ -4,8 +4,6 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
-## [7.1.1-beta.7] - 2026-12-24
-
 ### Added
 
 - **`Scaler` can close filter graphs it no longer needs.** With `idleTimeout`, a graph that was not used for that many milliseconds is closed the next time the scaler uses a graph. Every output size keeps its own graph, and with VAAPI on an Intel N100 each one holds about 6 MB. Building a closed one again took about 3 ms there. Without the option all graphs stay open as before, up to `maxCacheSize`.
@@ -27,6 +25,8 @@ All notable changes to this project will be documented in this file.
 - **Hardware decoding of H.264 and H.265 needs less memory.** FFmpeg also allocated the tables of its software decoder, which a hardware decoder never uses. They are only allocated once a picture is decoded in software. With VAAPI on an Intel N100 a decoder went from about 20 to 5 MB for 1080p H.264, and from 135 to 3 MB for 4K H.265. VideoToolbox saves in the same way, Quick Sync needed little before.
 
 - **`Scaler` no longer starts a thread pool per output size.** Every cached size kept up to 16 idle FFmpeg threads, so a process with many sizes ended up with hundreds of them. The filters now run on one thread. Scaling is about as fast as before and needs a little less memory.
+
+- **`Scaler` needs less CPU for RGB output on x86.** FFmpeg converted the picture on a slow generic path, now it goes through YUV420P, which has a vectorized one. A 640x640 crop on an Intel N100 went from about 5 to 3 ms, both with VAAPI and with software frames. Colors stay the same, only sharp color edges differ slightly. Hardware frames gain for `format: 'rgb'` and `'rgba'`, software frames for `'rgb'`. ARM already had a fast path.
 
 ### Fixed
 
