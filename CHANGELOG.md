@@ -20,6 +20,10 @@ All notable changes to this project will be documented in this file.
   - **Hardware:** updated Vulkan, CUDA and Quick Sync fixes, among them a crash in Vulkan decoding when an H.264 or H.265 stream changes its resolution.
 - **Updated libraries in the prebuilt binaries,** among them OpenSSL 3.6.5, x265, dav1d, Opus, libvpx and zlib. The minimum NVIDIA driver stays the same.
 
+- **Hardware decoding of H.264 and H.265 needs less memory.** FFmpeg also allocated the tables of its software decoder, which a hardware decoder never uses. They are only allocated once a picture is decoded in software. With VideoToolbox a decoder went from about 10 to 2 MB at 1080p, and from 68 to 1.3 MB for 4K H.265.
+
+- **`Scaler` no longer starts a thread pool per output size.** Every cached size kept up to 16 idle FFmpeg threads, so a process with many sizes ended up with hundreds of them. The filters now run on one thread. Scaling is about as fast as before and needs a little less memory.
+
 ### Fixed
 
 - **`Scaler` uses the frame's color matrix and range on software frames.** RGB was always converted as limited range BT.601, so BT.709 video, which is most HD video, came out with shifted colors (pure red as 228 instead of 255), and full range frames with too much contrast.
@@ -41,6 +45,16 @@ All notable changes to this project will be documented in this file.
 - **`Scaler` handles 10-bit frames on Quick Sync.** Every call failed with "filter produced no frame", e.g. for a 10-bit H.265 stream.
 
 - **`Scaler.toJpeg()` keeps contrast and colors.** Limited range video, which is what most cameras send, was only marked as full range, so black came out as dark gray and white as light gray. The samples are now converted, and BT.709 video gets the BT.601 matrix a JPEG is read with. `toJpegSync()` does the same.
+
+- **Damaged H.265 streams no longer read freed memory with VideoToolbox.** When VideoToolbox returned no picture for a packet, the decoder dropped the frame and then used its data. It now goes on with the next frame.
+
+- **NV12 scaling on x86 stays inside the row.** With AVX2 some output widths were written past the end of the row, and 10-bit sources got chroma values off by one.
+
+- **Flushing an H.265 decoder drops the frames still waiting for output.** After a seek the first frames could come from the old position.
+
+- **A Media Foundation encoder that fails to open no longer shuts Media Foundation down twice.**
+
+- **The `v360` filter stays inside the chroma planes with stereo input and output.** Certain sizes read or wrote out of bounds.
 
 ## [7.1.0] - 2026-11-14
 
