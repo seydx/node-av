@@ -20,7 +20,7 @@ All notable changes to this project will be documented in this file.
   - **Hardware:** updated Vulkan, CUDA and Quick Sync fixes, among them a crash in Vulkan decoding when an H.264 or H.265 stream changes its resolution.
 - **Updated libraries in the prebuilt binaries,** among them OpenSSL 3.6.5, x265, dav1d, Opus, libvpx and zlib. The minimum NVIDIA driver stays the same.
 
-- **Hardware decoding of H.264 and H.265 needs less memory.** FFmpeg also allocated the tables of its software decoder, which a hardware decoder never uses. They are only allocated once a picture is decoded in software. With VideoToolbox a decoder went from about 10 to 2 MB at 1080p, and from 68 to 1.3 MB for 4K H.265.
+- **Hardware decoding of H.264 and H.265 needs less memory.** FFmpeg also allocated the tables of its software decoder, which a hardware decoder never uses. They are only allocated once a picture is decoded in software. With VAAPI on an Intel N100 a decoder went from about 20 to 5 MB for 1080p H.264, and from 135 to 3 MB for 4K H.265. VideoToolbox saves in the same way, Quick Sync needed little before.
 
 - **`Scaler` no longer starts a thread pool per output size.** Every cached size kept up to 16 idle FFmpeg threads, so a process with many sizes ended up with hundreds of them. The filters now run on one thread. Scaling is about as fast as before and needs a little less memory.
 
