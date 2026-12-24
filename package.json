@@ -125,7 +125,7 @@
     "cpy-cli": "^7.0.0",
     "cross-env": "^10.1.0",
     "eslint": "9.39.2",
-    "eslint-plugin-jsdoc": "^65.8.3",
+    "eslint-plugin-jsdoc": "^65.8.5",
     "globals": "^17.15.0",
     "node-addon-api": "^8.9.2",
     "node-gyp": "^13.2.0",
@@ -141,7 +141,7 @@
     "updates": "^20.1.0",
     "vitepress": "^2.0.0-alpha.21",
     "werift": "^0.29.4",
-    "ws": "^8.23.2"
+    "ws": "^8.23.3"
   },
   "bugs": {
     "url": "https://github.com/seydx/node-av/issues"
