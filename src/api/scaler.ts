@@ -832,7 +832,7 @@ export class Scaler implements Disposable {
    * @internal
    */
   private scaleOneShotSync(frame: Frame, acq: ResolvedGraph): Frame {
-    const filter = FilterAPI.create(this.buildGraph(acq.isHw, acq.outW, acq.outH, acq.format, acq.crop, false), acq.isHw ? { hardware: this.hardware } : {});
+    const filter = this.createGraph(acq.isHw, acq.outW, acq.outH, acq.format, acq.crop, false);
     try {
       filter.processSync(frame);
       let out = filter.receiveSync();
@@ -901,7 +901,7 @@ export class Scaler implements Disposable {
       // Bake the first crop in as the graph default: the graph initializes lazily
       // on the first processed frame, before any command can be sent, so the
       // initial crop must already be in place. Later crops use sendCommand.
-      const filter = FilterAPI.create(this.buildGraph(isHw, outW, outH, format, cropRegion, commandable), isHw ? { hardware: this.hardware } : {});
+      const filter = this.createGraph(isHw, outW, outH, format, cropRegion, commandable);
       entry = { filter, lastCrop: commandable ? { x: cropX, y: cropY, w: cropW, h: cropH } : null, lastSrc: null, lock: new Mutex(), refs: 0, evicted: false };
       this.cacheSet(key, entry);
     } else {
@@ -942,7 +942,7 @@ export class Scaler implements Disposable {
 
     if (srcChanged || (cropChanged && src === null)) {
       entry.filter[Symbol.dispose]();
-      entry.filter = FilterAPI.create(this.buildGraph(isHw, outW, outH, format, crop, commandable), isHw ? { hardware: this.hardware } : {});
+      entry.filter = this.createGraph(isHw, outW, outH, format, crop, commandable);
       entry.lastCrop = commandable ? { x: crop.x, y: crop.y, w: crop.width, h: crop.height } : null;
     } else if (cropChanged) {
       // w/h are validated against the input dims (in resolveGraph); x/y are clamped
@@ -1050,6 +1050,34 @@ export class Scaler implements Disposable {
   private getPngPool(): EncoderPool<typeof FF_ENCODER_PNG> {
     this.pngPool ??= new EncoderPool(FF_ENCODER_PNG, { maxSize: this.maxCacheSize });
     return this.pngPool;
+  }
+
+  /**
+   * Create the filter for a crop+scale+convert graph.
+   *
+   * @param isHw - Whether the input is a hardware frame
+   *
+   * @param outW - Output width
+   *
+   * @param outH - Output height
+   *
+   * @param format - Output pixel format
+   *
+   * @param crop - Initial crop region
+   *
+   * @param commandable - Whether the crop can be reconfigured at runtime
+   *
+   * @returns Filter running the graph
+   *
+   * @internal
+   */
+  private createGraph(isHw: boolean, outW: number, outH: number, format: GraphFormat, crop: ScalerCrop, commandable: boolean): FilterAPI {
+    // One thread per graph: FFmpeg would otherwise start a pool of cpus + 1 threads (up to 16)
+    // for every cached output size, which small scales do not gain from.
+    return FilterAPI.create(this.buildGraph(isHw, outW, outH, format, crop, commandable), {
+      threads: 1,
+      ...(isHw && { hardware: this.hardware }),
+    });
   }
 
   /**
