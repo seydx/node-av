@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [7.1.1-beta.6] - 2026-12-24
+
 ### Added
 
 - **`FMP4Stream` transcodes video to H.265 when the client lists H.265 but not H.264.** Unsupported video always went to H.264 before, which a client that only plays H.265 cannot take. The encoder is a hardware one where it works and libx265 otherwise, and `getCodecString()` and `getVideoInfo()` report the H.265 output with the sample entry `video.tag` sets. `video.transcode` follows the same rule.
