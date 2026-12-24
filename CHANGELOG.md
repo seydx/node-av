@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [7.1.1-beta.8] - 2026-12-24
+
 ### Added
 
 - **`Scaler` can close filter graphs it no longer needs.** With `idleTimeout`, a graph that was not used for that many milliseconds is closed the next time the scaler uses a graph. Every output size keeps its own graph, and with VAAPI on an Intel N100 each one holds about 6 MB. Building a closed one again took about 3 ms there. Without the option all graphs stay open as before, up to `maxCacheSize`.
