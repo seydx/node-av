@@ -1,5 +1,6 @@
 import assert from 'node:assert';
 import { describe, it } from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
 
 import {
   AV_HWDEVICE_TYPE_D3D11VA,
@@ -476,6 +477,45 @@ describe('Scaler', () => {
       const syncResult = await decodeJpeg(syncJpeg);
       assert.ok(Math.abs(asyncResult.mean - 60) <= 3, `async output mean ${asyncResult.mean} should be ~60`);
       assert.ok(Math.abs(syncResult.mean - 180) <= 3, `sync output mean ${syncResult.mean} should be ~180`);
+    });
+  });
+
+  describe('idleTimeout', () => {
+    // Every toJpeg size goes through a filter graph, for software frames too
+    const cached = (scaler: Scaler): string[] => [...(scaler as unknown as { graphs: Map<string, unknown> }).graphs.keys()];
+    const size = (width: number) => ({ resize: { width, height: 64 } });
+
+    it('closes unused graphs, keeps the one in use and builds a closed one again', async () => {
+      using frame = solidFrame(256, 256, 120);
+      using scaler = new Scaler({ idleTimeout: 2000 });
+
+      await scaler.toJpeg(frame, size(64));
+      await scaler.toJpeg(frame, size(96));
+      assert.equal(cached(scaler).length, 2);
+
+      await sleep(2100);
+      scaler.toJpegSync(frame, size(96));
+      assert.deepEqual(cached(scaler), ['sw_96x64_jpeg']);
+
+      const again = await decodeJpeg(await scaler.toJpeg(frame, size(64)));
+      assert.equal(again.width, 64);
+      assert.ok(Math.abs(again.mean - 120) < 3, `mean ${again.mean}`);
+    });
+
+    it('keeps unused graphs by default', async () => {
+      using frame = solidFrame(256, 256, 120);
+      using scaler = new Scaler();
+      await scaler.toJpeg(frame, size(64));
+      await sleep(50);
+      await scaler.toJpeg(frame, size(96));
+      assert.equal(cached(scaler).length, 2);
+    });
+
+    it('does not close a graph that is still in use', async () => {
+      using frame = solidFrame(256, 256, 120);
+      using scaler = new Scaler({ idleTimeout: 0 });
+      const jpegs = await Promise.all(Array.from({ length: 24 }, (_, i) => scaler.toJpeg(frame, size(64 + (i % 6) * 16))));
+      assert.ok(jpegs.every((jpeg) => jpeg[0] === 0xff && jpeg[1] === 0xd8));
     });
   });
 

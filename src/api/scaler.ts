@@ -113,6 +113,13 @@ export interface ScalerOptions {
    * configuration). Least-recently-used graphs are evicted beyond this. Default 16.
    */
   maxCacheSize?: number;
+  /**
+   * Close filter graphs that were not used for this many milliseconds. A graph can
+   * hold several MB of driver memory on a GPU, and building it again takes a
+   * moment, so choose a time longer than the usual gap between two uses. Checked
+   * whenever the scaler uses a graph, there is no timer. Default: never.
+   */
+  idleTimeout?: number;
 }
 
 /**
@@ -192,6 +199,8 @@ interface HwGraphEntry {
   lastSrc: SourceSignature | null;
   /** Serializes crop command + process + receive per graph. */
   lock: Mutex;
+  /** `performance.now()` of the last operation that selected this graph. */
+  lastUsed: number;
   /** In-flight async scales holding this graph alive. */
   refs: number;
   /** Retired while in use; disposed by the last release instead. */
@@ -251,6 +260,7 @@ export class Scaler implements Disposable {
   private hardware?: HardwareContext | null;
   private flags: SwsFlags;
   private maxCacheSize: number;
+  private idleTimeout: number;
   private graphs = new Map<string, HwGraphEntry>();
   private jpegPool?: EncoderPool<typeof FF_ENCODER_MJPEG>;
   private pngPool?: EncoderPool<typeof FF_ENCODER_PNG>;
@@ -270,6 +280,7 @@ export class Scaler implements Disposable {
     this.flags = options.flags ?? SWS_BILINEAR;
     this.hardware = options.hardware;
     this.maxCacheSize = options.maxCacheSize ?? 16;
+    this.idleTimeout = options.idleTimeout ?? Infinity;
     this.native = new bindings.Scaler(this.flags);
   }
 
@@ -902,13 +913,23 @@ export class Scaler implements Disposable {
       // on the first processed frame, before any command can be sent, so the
       // initial crop must already be in place. Later crops use sendCommand.
       const filter = this.createGraph(isHw, outW, outH, format, cropRegion, commandable);
-      entry = { filter, lastCrop: commandable ? { x: cropX, y: cropY, w: cropW, h: cropH } : null, lastSrc: null, lock: new Mutex(), refs: 0, evicted: false };
+      entry = {
+        filter,
+        lastCrop: commandable ? { x: cropX, y: cropY, w: cropW, h: cropH } : null,
+        lastSrc: null,
+        lock: new Mutex(),
+        lastUsed: 0,
+        refs: 0,
+        evicted: false,
+      };
       this.cacheSet(key, entry);
     } else {
       // Bump LRU recency.
       this.graphs.delete(key);
       this.graphs.set(key, entry);
     }
+    entry.lastUsed = performance.now();
+    this.evictIdle(entry.lastUsed);
 
     return { entry, key, isHw, commandable, crop: cropRegion, outW, outH, format };
   }
@@ -975,6 +996,23 @@ export class Scaler implements Disposable {
       this.graphs.delete(key);
     }
     this.retireEntry(entry);
+  }
+
+  /**
+   * Retire the graphs that were not used within `idleTimeout`.
+   *
+   * @param now - Current `performance.now()`
+   *
+   * @internal
+   */
+  private evictIdle(now: number): void {
+    // The map is in order of use, so the first recent graph ends the search
+    for (const [key, entry] of this.graphs) {
+      if (now - entry.lastUsed <= this.idleTimeout) {
+        break;
+      }
+      this.evictGraph(key, entry);
+    }
   }
 
   /**
