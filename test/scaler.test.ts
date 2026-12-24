@@ -271,6 +271,42 @@ describe('Scaler', () => {
       }
     });
 
+    it('converts every pixel to RGB, at even and odd sizes', async () => {
+      const frame = solidFrame(640, 360, 40);
+      const luma = frame.data![0];
+      for (let row = 0; row < 360; row++) {
+        for (let col = 0; col < 640; col += 16) {
+          if (((row >> 4) + (col >> 4)) % 2) {
+            luma.fill(220, row * frame.linesize[0] + col, row * frame.linesize[0] + col + 16);
+          }
+        }
+      }
+      using scaler = new Scaler();
+      const sizes = [
+        [640, 360],
+        [112, 112],
+        [16, 16],
+        [14, 16],
+        [114, 90],
+        [113, 112],
+        [112, 113],
+        [321, 181],
+      ];
+
+      try {
+        for (const [width, height] of sizes) {
+          const resize = { width, height };
+          const rgb = await scaler.toBuffer(frame, { resize, format: 'rgb' });
+          const gray = await scaler.toBuffer(frame, { resize, format: 'gray' });
+          // without color every channel is the luma
+          const wrong = rgb.findIndex((value, i) => Math.abs(value - gray[Math.floor(i / 3)]) > 3);
+          assert.strictEqual(wrong, -1, `${width}x${height}: byte ${wrong} is off`);
+        }
+      } finally {
+        frame.free();
+      }
+    });
+
     it('returns the luma in full range as gray', async () => {
       using scaler = new Scaler();
       for (const red of reds) {

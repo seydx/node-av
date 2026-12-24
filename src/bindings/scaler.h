@@ -112,6 +112,9 @@ public:
     // pooled staging frame, only set when sws cannot write the packed output directly
     AVFrame* scaled = nullptr;
     SwsContext* sws = nullptr;
+    // yuv420p step before RGB, only set when sws has no fast path for the source
+    AVFrame* planar = nullptr;
+    SwsContext* toRgb = nullptr;
     AVFrame* outFrame = nullptr;
     int srcH = 0;
     int dstW = 0;

@@ -140,6 +140,16 @@ const FORMAT_TO_PIXFMT: Record<GraphFormat, AVPixelFormat> = {
 };
 
 /**
+ * On x86 swscale only has a vectorized RGB conversion for planar YUV, NV12 takes
+ * the generic path at about twice the cost. ARM converts NV12 directly. Odd sizes
+ * have no vectorized path, and FFmpeg keeps the full chroma width for them. Rows
+ * under 16 pixels have none either.
+ *
+ * @internal
+ */
+const NV12_TO_RGB_IS_SLOW = process.arch === 'x64' || process.arch === 'ia32';
+
+/**
  * Scale filter that converts to the colors of a JPEG.
  *
  * @internal
@@ -1181,6 +1191,9 @@ export class Scaler implements Disposable {
       }
       if (format === 'gray') {
         chain = chain.custom(KEEP_LUMA);
+      }
+      if (NV12_TO_RGB_IS_SLOW && (format === 'rgb' || format === 'rgba') && outW >= 16 && outW % 2 === 0 && outH % 2 === 0) {
+        chain = chain.format(AV_PIX_FMT_YUV420P);
       }
       if (format !== 'nv12') {
         chain = chain.format(FORMAT_TO_PIXFMT[format]);

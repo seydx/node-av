@@ -61,6 +61,26 @@ static bool PackedLayoutAligned(uint8_t* dst, AVPixelFormat fmt, int width, int 
   return true;
 }
 
+// on x86 sws converts unscaled yuv420p to rgb24 with SIMD, everything else takes
+// the generic path at about twice the cost. ARM gains nothing, odd sizes have
+// no SIMD path and sws keeps the full chroma width for them. The SIMD converter
+// needs at least 16 pixels per row
+static bool NeedsPlanarStep(AVPixelFormat src_fmt, AVPixelFormat dst_fmt, bool scales, int dst_w, int dst_h) {
+#if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
+  const AVPixFmtDescriptor* from = av_pix_fmt_desc_get(src_fmt);
+  if (dst_fmt != AV_PIX_FMT_RGB24 || dst_w < 16 || dst_w % 2 != 0 || dst_h % 2 != 0 || !from) {
+    return false;
+  }
+  // 4:2:0 only, others would lose chroma
+  if ((from->flags & AV_PIX_FMT_FLAG_RGB) || from->nb_components < 3 || from->log2_chroma_w != 1 || from->log2_chroma_h != 1) {
+    return false;
+  }
+  return scales || (src_fmt != AV_PIX_FMT_YUV420P && src_fmt != AV_PIX_FMT_YUVJ420P);
+#else
+  return false;
+#endif
+}
+
 bool Scaler::PrepareJob(Napi::Env env, const Napi::CallbackInfo& info, ScaleJob& job, Napi::Buffer<uint8_t>& dst) {
   // runs on the JS thread before this job registers itself, so idle means no
   // Execute() can still touch a retired frame/context
@@ -160,14 +180,22 @@ bool Scaler::PrepareJob(Napi::Env env, const Napi::CallbackInfo& info, ScaleJob&
   AVFrame* outFrame = effective;
   AVFrame* scaled = nullptr;
   SwsContext* sws = nullptr;
+  AVFrame* planar = nullptr;
+  SwsContext* toRgb = nullptr;
 
   if (needsWork) {
-    sws = GetOrCreateSwsContext(srcW, srcH, srcFmt, dstW, dstH, dstFmt, GetSourceColors(effective, dstFmt));
+    const bool planarStep = NeedsPlanarStep(srcFmt, dstFmt, dstW != srcW || dstH != srcH, dstW, dstH);
+    const AVPixelFormat scaledFmt = planarStep ? AV_PIX_FMT_YUV420P : dstFmt;
+    sws = GetOrCreateSwsContext(srcW, srcH, srcFmt, dstW, dstH, scaledFmt, GetSourceColors(effective, scaledFmt));
+    if (planarStep) {
+      planar = GetOrCreateFrame(dstW, dstH, AV_PIX_FMT_YUV420P);
+      toRgb = GetOrCreateSwsContext(dstW, dstH, AV_PIX_FMT_YUV420P, dstW, dstH, dstFmt, GetSourceColors(effective, dstFmt));
+    }
     const bool direct = sws && PackedLayoutAligned(dst.Data(), dstFmt, dstW, dstH);
     if (sws && !direct) {
       scaled = GetOrCreateFrame(dstW, dstH, dstFmt);
     }
-    if (!sws || (!direct && !scaled)) {
+    if (!sws || (!direct && !scaled) || (planarStep && (!planar || !toRgb))) {
       if (cropped) av_frame_free(&cropped);
       Napi::Error::New(env, "Failed to allocate scaling context").ThrowAsJavaScriptException();
       return false;
@@ -181,6 +209,8 @@ bool Scaler::PrepareJob(Napi::Env env, const Napi::CallbackInfo& info, ScaleJob&
   job.cropped = cropped;
   job.scaled = scaled;
   job.sws = sws;
+  job.planar = planar;
+  job.toRgb = toRgb;
   job.outFrame = outFrame;
   job.srcH = srcH;
   job.dstW = dstW;
@@ -191,7 +221,19 @@ bool Scaler::PrepareJob(Napi::Env env, const Napi::CallbackInfo& info, ScaleJob&
 }
 
 int Scaler::RunJob(const ScaleJob& job, uint8_t* dst) {
-  if (job.sws && !job.scaled) {
+  SwsContext* sws = job.sws;
+  const AVFrame* src = job.effective;
+  int srcH = job.srcH;
+  if (job.planar) {
+    int ret = sws_scale(sws, src->data, src->linesize, 0, srcH, job.planar->data, job.planar->linesize);
+    if (ret < 0) {
+      return ret;
+    }
+    sws = job.toRgb;
+    src = job.planar;
+    srcH = job.dstH;
+  }
+  if (sws && !job.scaled) {
     // sws writes the packed layout itself, no staging frame and no second pass
     uint8_t* planes[4];
     int linesizes[4];
@@ -199,11 +241,11 @@ int Scaler::RunJob(const ScaleJob& job, uint8_t* dst) {
     if (ret < 0) {
       return ret;
     }
-    ret = sws_scale(job.sws, job.effective->data, job.effective->linesize, 0, job.srcH, planes, linesizes);
+    ret = sws_scale(sws, src->data, src->linesize, 0, srcH, planes, linesizes);
     return ret < 0 ? ret : 0;
   }
-  if (job.sws) {
-    int ret = sws_scale(job.sws, job.effective->data, job.effective->linesize, 0, job.srcH, job.scaled->data, job.scaled->linesize);
+  if (sws) {
+    int ret = sws_scale(sws, src->data, src->linesize, 0, srcH, job.scaled->data, job.scaled->linesize);
     if (ret < 0) {
       return ret;
     }
