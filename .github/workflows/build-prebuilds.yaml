@@ -8,7 +8,7 @@ env:
   CACHE_VERSION_WINDOWS: "v18"
   CACHE_VERSION_LINUX: "v33"
   CACHE_VERSION_MACOS: "v17"
-  FFMPEG_MSVC_PREBUILT_TAG: "autobuild-2026-12-23-23-11"
+  FFMPEG_MSVC_PREBUILT_TAG: "autobuild-2026-12-24-01-48"
   XCODE_VERSION: "26.5"
   # Bump to rebuild the native addon although none of its inputs changed (see addon_key)
   CACHE_VERSION_ADDON: "v1"
