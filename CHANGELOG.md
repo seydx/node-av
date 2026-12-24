@@ -4,9 +4,9 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
-## [7.1.1-beta.6] - 2026-12-24
-
 ### Added
+
+- **`Scaler` can close filter graphs it no longer needs.** With `idleTimeout`, a graph that was not used for that many milliseconds is closed the next time the scaler uses a graph. Every output size keeps its own graph, and with VAAPI on an Intel N100 each one holds about 6 MB. Building a closed one again took about 3 ms there. Without the option all graphs stay open as before, up to `maxCacheSize`.
 
 - **`FMP4Stream` transcodes video to H.265 when the client lists H.265 but not H.264.** Unsupported video always went to H.264 before, which a client that only plays H.265 cannot take. The encoder is a hardware one where it works and libx265 otherwise, and `getCodecString()` and `getVideoInfo()` report the H.265 output with the sample entry `video.tag` sets. `video.transcode` follows the same rule.
 
