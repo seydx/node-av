@@ -37,7 +37,7 @@
     "rimraf": "^6.1.2",
     "typescript": "~5.9.3",
     "updates": "^17.0.8",
-    "vite": "^7.3.7"
+    "vite": "^7.3.8"
   },
   "dependencies": {
     "electron-squirrel-startup": "^1.0.1",
